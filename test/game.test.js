@@ -16,7 +16,8 @@ function game() {
   const elements = new Map();
   const el = id => {
     if (!elements.has(id)) elements.set(id, {
-      style: {}, classList: { add() {}, remove() {} }, addEventListener() {},
+      style: {}, classList: { add() {}, remove() {} }, on: {},
+      addEventListener(type, f) { this.on[type] = f; },
       getContext: () => context, getBoundingClientRect: () => ({ left: 0 }),
     });
     return elements.get(id);
@@ -27,6 +28,13 @@ function game() {
   const sandbox = { Math: math, window: { innerWidth: 496, innerHeight: 736, addEventListener() {} },
     document: { getElementById: el, addEventListener() {} }, requestAnimationFrame() {}, setTimeout() {} };
   vm.runInNewContext(source, sandbox);
+  // 指の操作を本物のブラウザと同じ形で送る（touches は触れた順、changedTouches は今回の指）
+  const fingers = new Map();
+  sandbox.api.touch = (type, id, x) => {
+    const t = x === undefined ? fingers.get(id) : { identifier: id, clientX: x };
+    if (type === 'touchend' || type === 'touchcancel') fingers.delete(id); else fingers.set(id, t);
+    el('wrap').on[type]?.({ touches: [...fingers.values()], changedTouches: [t], cancelable: true, preventDefault() {} });
+  };
   return sandbox.api;
 }
 const event = x => ({ clientX: x, cancelable: true, preventDefault() {} });
@@ -105,4 +113,34 @@ test('自動プレイ2万フレームで状態を維持し、同じブロック�
     for (const key of ['x', 'y', 'vx', 'vy']) assert.ok(Number.isFinite(a.G.ball[key]));
     assert.ok(a.G.paddle.x >= a.G.paddle.w / 2 && a.G.paddle.x <= 480 - a.G.paddle.w / 2);
   }
+});
+
+// ---- 指の操作 ----
+const playing = () => { const a = game(); a.startGame('easy'); a.touch('touchstart', 1, 200); return a; };
+test('1本の指: 触れると始まり、バーが付いてくる', () => {
+  const a = playing(); assert.equal(a.G.stuck, false); assert.equal(a.G.paddle.x, 200);
+  a.touch('touchmove', 1, 260); assert.equal(a.G.paddle.x, 260);
+  a.touch('touchmove', 1, 255); assert.equal(a.G.paddle.x, 255);
+  a.touch('touchend', 1); a.touch('touchstart', 2, 120); assert.equal(a.G.paddle.x, 120);
+});
+test('先に端へ置いた指があっても、別の指でバーを動かせる', () => {
+  const a = game(); a.startGame('easy'); a.touch('touchstart', 1, 470);
+  a.touch('touchstart', 2, 150); assert.equal(a.G.paddle.x, 150);
+  a.touch('touchmove', 2, 240); assert.equal(a.G.paddle.x, 240);
+  a.touch('touchmove', 1, 467); assert.equal(a.G.paddle.x, 240);
+});
+test('動かしている途中で手のひらが触れても、バーが飛ばない', () => {
+  const a = playing(); a.touch('touchmove', 1, 260); a.touch('touchstart', 2, 470);
+  assert.equal(a.G.paddle.x, 260); a.touch('touchmove', 1, 280); assert.equal(a.G.paddle.x, 280);
+});
+test('指を持ち替えると、動いた指にバーが付いてくる', () => {
+  const a = playing(); a.touch('touchmove', 1, 260); a.touch('touchstart', 2, 330);
+  a.touch('touchmove', 2, 360); assert.equal(a.G.paddle.x, 360);
+  a.touch('touchcancel', 2); a.touch('touchmove', 1, 262); assert.equal(a.G.paddle.x, 360);
+  a.touch('touchmove', 1, 200); assert.equal(a.G.paddle.x, 200);
+});
+test('指のタップで再開してもバーは動かず、そのままなぞれば付いてくる', () => {
+  const a = playing(); a.touch('touchend', 1); a.pause();
+  a.touch('touchstart', 2, 40); assert.equal(a.G.paused, false); assert.equal(a.G.paddle.x, 200);
+  a.touch('touchmove', 2, 90); assert.equal(a.G.paddle.x, 90);
 });

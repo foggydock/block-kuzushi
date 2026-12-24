@@ -159,7 +159,8 @@
     var p = G.paddle;
     p.x = Math.max(p.w / 2, Math.min(W - p.w / 2, x));
   }
-  function onDown(e) {
+  // leads：バーを動かす指かどうか（マウスは指定なし＝動かす）
+  function onDown(e, leads) {
     if (!G.running) return;
     // 再開のタップではパドルを移動せず、停止直前の状態を保つ。
     if (G.paused) {
@@ -168,17 +169,52 @@
       if (e.cancelable) e.preventDefault();
       return;
     }
-    onMove(e); launch();
+    if (leads !== false) onMove(e);
+    launch();
   }
   function onMove(e) {
     if (!G.running || G.paused) return;
-    var t = e.touches ? e.touches[0] : e;
-    if (t) setPaddleX((t.clientX - cv.getBoundingClientRect().left) / scale);
+    setPaddleX((e.clientX - cv.getBoundingClientRect().left) / scale);
     if (e.cancelable) e.preventDefault();
   }
   // キャンバスの外の余白をさわっても動かせるよう、wrap 全体で受ける
-  wrap.addEventListener('touchstart', onDown, { passive: false });
-  wrap.addEventListener('touchmove', onMove, { passive: false });
+  // バーは1本の指だけに付いていく。置いたままの手のひらや、iPadを持つ手の指には引っぱられない。
+  // 新しくバーを動かすのは「動かしている指がないときに触れた指」か「あとから大きく動いた指」
+  var SLOP = 15, lead = null, dragging = false, rest = {};   // rest：指ごとの、止まっていた場所
+  function eachTouch(e, f) {
+    for (var i = 0; i < e.changedTouches.length; i++) f(e.changedTouches[i], e.changedTouches[i].identifier);
+  }
+  wrap.addEventListener('touchstart', function (e) {
+    if (!G.running) return;
+    if (e.cancelable) e.preventDefault();
+    var resuming = G.paused;
+    eachTouch(e, function (t, id) {
+      var leads = !dragging;
+      if (leads) lead = id;
+      rest[id] = t.clientX / scale;
+      if (!resuming) onDown(t, leads);
+    });
+    if (resuming) onDown(e);   // 2本同時でも、再開だけして発射はしない
+  }, { passive: false });
+  wrap.addEventListener('touchmove', function (e) {
+    if (!G.running) return;
+    if (e.cancelable) e.preventDefault();
+    eachTouch(e, function (t, id) {
+      var x = t.clientX / scale;
+      if (Math.abs(x - rest[id]) > SLOP) { lead = id; dragging = true; }
+      if (id !== lead) return;
+      if (dragging) rest[id] = x;
+      onMove(t);
+    });
+  }, { passive: false });
+  ['touchend', 'touchcancel'].forEach(function (n) {
+    wrap.addEventListener(n, function (e) {
+      eachTouch(e, function (t, id) {
+        delete rest[id];
+        if (id === lead) { lead = null; dragging = false; }
+      });
+    });
+  });
   wrap.addEventListener('mousedown', onDown);
   wrap.addEventListener('mousemove', onMove);
 
